@@ -1,0 +1,17 @@
+[Unit]
+Description=Actualiza la TRM 3x/dia (07:00, 12:00 y 18:30 COT)
+
+[Timer]
+# Banrep publica la TRM del dia siguiente en la tarde y datos.gov.co la refleja con
+# horas de atraso variable: 3 intentos cubren el dia sin depender del cron de GitHub.
+#   12:00 UTC = 07:00 COT (antes de abrir las sedes)
+#   17:00 UTC = 12:00 COT
+#   23:30 UTC = 18:30 COT (TRM de manana, si ya esta publicada)
+OnCalendar=*-*-* 12:00:00 UTC
+OnCalendar=*-*-* 17:00:00 UTC
+OnCalendar=*-*-* 23:30:00 UTC
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

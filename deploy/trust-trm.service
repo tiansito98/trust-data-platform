@@ -1,0 +1,12 @@
+[Unit]
+Description=Trust: actualiza la TRM oficial (Banrep) y dim_trm_diaria
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=trust
+Group=trust
+WorkingDirectory=/home/trust/trust-data-platform
+ExecStart=/home/trust/trust-data-platform/scripts/run_trm_vm.sh
+TimeoutStartSec=600
