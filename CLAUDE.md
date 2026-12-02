@@ -42,6 +42,9 @@ python scripts/run_pipeline.py
 # Or step by step:
 python -m pipelines.bronze.incremental       # ~3 min (only new/changed rows)
 python -m pipelines.bronze.external_trm      # ~5 sec (TRM oficial Banrep)
+# En la VM la TRM la carga trust-trm.timer (07:00, 12:00 y 18:30 COT, scripts/run_trm_vm.sh,
+# log en logs/trm.log) desde 2026-12-02: el cron de GitHub (refresh-trm.yml, respaldo) se
+# atrasaba horas o se saltaba y el 2-dic el dashboard amanecio sin la TRM del dia.
 python -m pipelines.silver.build             # ~13 min (full rebuild of silver)
 
 # Full bronze reset (rare — only if watermarks are corrupt):
