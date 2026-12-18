@@ -32,7 +32,7 @@ if not hasattr(_common, "replace_invoice_payments"):   # Streamlit Cloud con com
 from components.common import (
     inject_styles, render_header, section, load_query, execute_write,
     execute_write_returning, replace_invoice_approvals, replace_invoice_payments,
-    FORMAS_PAGO, fmt_money, xlsx_download_button,
+    FORMAS_PAGO, fmt_money, xlsx_download_button, get_trm_hoy,
 )
 
 
@@ -323,7 +323,8 @@ with st.form(_form_key, clear_on_submit=False):
                 "<span style='color:#888;font-size:0.85rem;'>(uno por fila — el contrato "
                 "puede tener varios pagos; el total es la suma)</span>", unsafe_allow_html=True)
     st.caption("Agrega UN pago por fila con el boton '+' de la tabla: forma de pago, valor en "
-               "pesos (con IVA) y, si aplica, el valor en dolares.")
+               "pesos (con IVA) y, si aplica, el valor en dolares. Decimales con PUNTO "
+               "(77.05), no con coma.")
     if not _existing_pagos.empty:
         _pagos_in = pd.DataFrame({
             "forma_pago": _existing_pagos["forma_pago"].astype(object),
@@ -350,11 +351,12 @@ with st.form(_form_key, clear_on_submit=False):
                 "Forma de pago", options=FORMAS_PAGO,
                 help="Efectivo, voucher, cobro no presencial o transferencia."),
             "monto_cop": st.column_config.NumberColumn(
-                "Valor (COP, con IVA)", min_value=0.0, step=1000.0, format="%.2f",
+                "Valor (COP, con IVA)", min_value=0.0, step=0.01, format="%.2f",
                 help="Lo cobrado en este pago, en pesos colombianos, con IVA."),
             "monto_usd": st.column_config.NumberColumn(
-                "Valor (USD)", min_value=0.0, step=1.0, format="%.2f",
-                help="El mismo pago en dolares, si aplica (opcional)."),
+                "Valor (USD)", min_value=0.0, step=0.01, format="%.2f",
+                help="El mismo pago en dolares, si aplica (opcional). Decimales con PUNTO: "
+                     "77.05 (con coma, 77,05 se lee como 7.705)."),
         },
         key=_pagos_key,
     )
@@ -406,6 +408,10 @@ if submitted:
     # Pagos del editor: filas vacias se ignoran; una fila con valor necesita forma
     # de pago y una forma de pago necesita valor.
     pagos, errores_pagos = [], []
+    try:
+        _trm_ref = float(get_trm_hoy()[1] or 0)
+    except Exception:
+        _trm_ref = 0.0
     for _i, _r in pagos_edited.reset_index(drop=True).iterrows():
         _f = _r.get("forma_pago")
         _f = None if (_f is None or (isinstance(_f, float) and pd.isna(_f)) or str(_f).strip() == "") else str(_f)
@@ -422,6 +428,13 @@ if submitted:
                                  f"(solo {', '.join(FORMAS_PAGO)})")
         elif _c <= 0:
             errores_pagos.append(f"el pago de la fila {_i + 1} ({_f}) no tiene valor en COP")
+        elif _u > 0 and _trm_ref and not (0.5 <= (_c / _u) / _trm_ref <= 2.0):
+            # La tabla lee la coma como separador de miles: "77,05" llega como 7705.
+            # Si COP / USD no se parece a la TRM, casi seguro es eso.
+            errores_pagos.append(
+                f"en la fila {_i + 1} el valor en USD ({_u:,.2f}) no cuadra con el de COP "
+                f"({_c:,.0f}) a la TRM de hoy ({_trm_ref:,.0f}); escribe los decimales con "
+                f"PUNTO (77.05), no con coma")
         else:
             pagos.append({"forma_pago": _f, "monto_cop": round(_c, 2),
                           "monto_usd": round(_u, 2) if _u > 0 else None})
