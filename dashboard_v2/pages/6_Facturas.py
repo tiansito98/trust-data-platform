@@ -143,6 +143,18 @@ def _ensure_pagos_table():
                       "ON operational.invoice_payments(invoice_id)", {})
         execute_write("ALTER TABLE operational.invoices "
                       "ADD COLUMN IF NOT EXISTS monto_counter_usd NUMERIC(12, 2)", {})
+        # La base tambien rechaza cualquier forma de pago fuera de la lista
+        # (NULL solo en los pagos migrados). Se crea si no existe.
+        execute_write("""
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                               WHERE conname = 'chk_invoice_payments_forma') THEN
+                    ALTER TABLE operational.invoice_payments ADD CONSTRAINT
+                        chk_invoice_payments_forma CHECK (forma_pago IS NULL OR forma_pago IN
+                        ('Efectivo', 'Voucher', 'Cobro no presencial', 'Transferencia'));
+                END IF;
+            END $$
+        """, {})
     except Exception:
         pass
 
@@ -405,6 +417,9 @@ if submitted:
             continue
         if _f is None:
             errores_pagos.append(f"el pago de la fila {_i + 1} no tiene forma de pago")
+        elif _f not in FORMAS_PAGO:
+            errores_pagos.append(f"la forma de pago de la fila {_i + 1} no es valida "
+                                 f"(solo {', '.join(FORMAS_PAGO)})")
         elif _c <= 0:
             errores_pagos.append(f"el pago de la fila {_i + 1} ({_f}) no tiene valor en COP")
         else:
