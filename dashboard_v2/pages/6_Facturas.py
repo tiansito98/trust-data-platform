@@ -406,6 +406,14 @@ if submitted:
     # Pagos del editor: filas vacias se ignoran; una fila con valor necesita forma
     # de pago y una forma de pago necesita valor.
     pagos, errores_pagos = [], []
+    # Pagos MIGRADOS (facturas anteriores al 18-dic-2026, sin forma de pago): se pueden
+    # guardar tal cual, sin obligar a elegir forma, mientras conserven su valor. Asi
+    # editar una factura vieja no exige completar nada. Los pagos nuevos si la exigen.
+    _legado = []
+    if not _existing_pagos.empty:
+        _legado = [round(float(v), 2) for f, v in zip(_existing_pagos["forma_pago"],
+                                                      _existing_pagos["monto_cop"])
+                   if (f is None or (isinstance(f, float) and pd.isna(f))) and pd.notna(v)]
     for _i, _r in pagos_edited.reset_index(drop=True).iterrows():
         _f = _r.get("forma_pago")
         _f = None if (_f is None or (isinstance(_f, float) and pd.isna(_f)) or str(_f).strip() == "") else str(_f)
@@ -415,7 +423,11 @@ if submitted:
         _u = float(_u) if pd.notna(_u) else 0.0
         if _f is None and _c == 0 and _u == 0:
             continue
-        if _f is None:
+        if _f is None and round(_c, 2) in _legado:
+            _legado.remove(round(_c, 2))
+            pagos.append({"forma_pago": None, "monto_cop": round(_c, 2),
+                          "monto_usd": round(_u, 2) if _u > 0 else None})
+        elif _f is None:
             errores_pagos.append(f"el pago de la fila {_i + 1} no tiene forma de pago")
         elif _f not in FORMAS_PAGO:
             errores_pagos.append(f"la forma de pago de la fila {_i + 1} no es valida "
