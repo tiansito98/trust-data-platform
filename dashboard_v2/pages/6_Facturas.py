@@ -25,10 +25,14 @@ from components.auth import (
     require_auth, require_page, logout_button,
     get_user_branches, is_admin, get_current_user,
 )
+from components import common as _common
+if not hasattr(_common, "replace_invoice_payments"):   # Streamlit Cloud con common viejo
+    import importlib
+    _common = importlib.reload(_common)
 from components.common import (
     inject_styles, render_header, section, load_query, execute_write,
-    execute_write_returning, replace_invoice_approvals,
-    fmt_money, xlsx_download_button,
+    execute_write_returning, replace_invoice_approvals, replace_invoice_payments,
+    FORMAS_PAGO, fmt_money, xlsx_download_button,
 )
 
 
@@ -115,6 +119,36 @@ def _ensure_revisada_columns():
 _ensure_revisada_columns()
 
 
+# Pagos de counter (2026-12-18): una factura acumula VARIOS pagos (uno por fila,
+# como los numeros de aprobacion), cada uno con su forma de pago, valor en COP y
+# valor en USD (opcional). invoices.monto_counter = SUM(monto_cop) y
+# invoices.monto_counter_usd = SUM(monto_usd): el historial, la validacion y la
+# regla de finalizar siguen leyendo el total. Las facturas anteriores se migraron
+# con un pago "sin forma de pago" por su monto_counter.
+@st.cache_resource
+def _ensure_pagos_table():
+    try:
+        execute_write("""
+            CREATE TABLE IF NOT EXISTS operational.invoice_payments (
+                payment_id  BIGSERIAL PRIMARY KEY,
+                invoice_id  BIGINT NOT NULL
+                            REFERENCES operational.invoices(invoice_id) ON DELETE CASCADE,
+                forma_pago  TEXT,
+                monto_cop   NUMERIC(14, 2) NOT NULL,
+                monto_usd   NUMERIC(12, 2),
+                created_at  TIMESTAMPTZ DEFAULT NOW()
+            )
+        """, {})
+        execute_write("CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice "
+                      "ON operational.invoice_payments(invoice_id)", {})
+        execute_write("ALTER TABLE operational.invoices "
+                      "ADD COLUMN IF NOT EXISTS monto_counter_usd NUMERIC(12, 2)", {})
+    except Exception:
+        pass
+
+_ensure_pagos_table()
+
+
 # =============================================================================
 # Sede filtering
 # =============================================================================
@@ -173,8 +207,14 @@ if editing:
         {"id": st.session_state["_editing_id"]},
     )
     _existing_appr = _appr_prev["numero_aprobacion"].tolist() if not _appr_prev.empty else []
+    _existing_pagos = load_query(
+        "SELECT forma_pago, monto_cop, monto_usd FROM operational.invoice_payments "
+        "WHERE invoice_id = :id ORDER BY payment_id",
+        {"id": st.session_state["_editing_id"]},
+    )
 else:
     _existing_appr = []
+    _existing_pagos = pd.DataFrame()
 
 
 # =============================================================================
@@ -267,13 +307,47 @@ with st.form(_form_key, clear_on_submit=False):
         key=_appr_editor_key,
     )
 
-    c6, c7, c8 = st.columns(3)
-    monto_counter = c6.number_input(
-        "Monto en counter (COP, con IVA)",
-        min_value=0.0, step=1000.0, format="%.2f",
-        value=float(editing_data.get("monto_counter", 0) or 0),
-        help="Lo que el counter cobra HOY al cliente, en pesos colombianos, con IVA incluido.",
+    st.markdown("**Pagos en counter** &nbsp; "
+                "<span style='color:#888;font-size:0.85rem;'>(uno por fila — el contrato "
+                "puede tener varios pagos; el total es la suma)</span>", unsafe_allow_html=True)
+    st.caption("Agrega UN pago por fila con el boton '+' de la tabla: forma de pago, valor en "
+               "pesos (con IVA) y, si aplica, el valor en dolares.")
+    if not _existing_pagos.empty:
+        _pagos_in = pd.DataFrame({
+            "forma_pago": _existing_pagos["forma_pago"].astype(object),
+            "monto_cop": pd.to_numeric(_existing_pagos["monto_cop"], errors="coerce"),
+            "monto_usd": pd.to_numeric(_existing_pagos["monto_usd"], errors="coerce"),
+        })
+    else:
+        _pagos_in = pd.DataFrame({"forma_pago": pd.Series([None], dtype=object),
+                                  "monto_cop": pd.Series([None], dtype=float),
+                                  "monto_usd": pd.Series([None], dtype=float)})
+    _pagos_key = (f"pagos_editor_{st.session_state['_editing_id'] or 'new'}_"
+                  f"{st.session_state['_form_nonce']}")
+    pagos_edited = st.data_editor(
+        _pagos_in,
+        num_rows="dynamic",
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "forma_pago": st.column_config.SelectboxColumn(
+                # SIN required=True: con required, Streamlit descarta en silencio una
+                # fila nueva a la que le falta la forma de pago y la factura se
+                # guardaba sin ese pago. Asi la fila llega y la validacion de abajo
+                # muestra el error.
+                "Forma de pago", options=FORMAS_PAGO,
+                help="Efectivo, voucher, cobro no presencial o transferencia."),
+            "monto_cop": st.column_config.NumberColumn(
+                "Valor (COP, con IVA)", min_value=0.0, step=1000.0, format="%.2f",
+                help="Lo cobrado en este pago, en pesos colombianos, con IVA."),
+            "monto_usd": st.column_config.NumberColumn(
+                "Valor (USD)", min_value=0.0, step=1.0, format="%.2f",
+                help="El mismo pago en dolares, si aplica (opcional)."),
+        },
+        key=_pagos_key,
     )
+
+    c7, c8 = st.columns(2)
     monto_prepagado = c7.number_input(
         "Monto prepagado (COP, con IVA)",
         min_value=0.0, step=1000.0, format="%.2f",
@@ -288,7 +362,8 @@ with st.form(_form_key, clear_on_submit=False):
              "OBLIGATORIO si el prepagado en COP es mayor a 0. Dejar 0 si no hay prepago.",
     )
 
-    monto_total_preview = monto_counter + monto_prepagado
+    _cop_prev = pd.to_numeric(pagos_edited.get("monto_cop"), errors="coerce").fillna(0)
+    monto_total_preview = float(_cop_prev.sum()) + monto_prepagado
     if monto_total_preview > 0:
         st.markdown(
             f"<div style='background:#fff3e0;padding:8px 14px;border-radius:4px;"
@@ -297,7 +372,7 @@ with st.form(_form_key, clear_on_submit=False):
             f"<strong>Monto total (con IVA):</strong> "
             f"{fmt_money(monto_total_preview, 'COP')} "
             f"<span style='color:#888;font-size:0.85rem;'>"
-            f"(counter + prepagado)</span></div>",
+            f"(pagos en counter + prepagado; se actualiza al guardar)</span></div>",
             unsafe_allow_html=True,
         )
 
@@ -316,14 +391,38 @@ if submitted:
         appr_edited["numero_aprobacion"].tolist()
         if "numero_aprobacion" in appr_edited.columns else []
     )
+    # Pagos del editor: filas vacias se ignoran; una fila con valor necesita forma
+    # de pago y una forma de pago necesita valor.
+    pagos, errores_pagos = [], []
+    for _i, _r in pagos_edited.reset_index(drop=True).iterrows():
+        _f = _r.get("forma_pago")
+        _f = None if (_f is None or (isinstance(_f, float) and pd.isna(_f)) or str(_f).strip() == "") else str(_f)
+        _c = pd.to_numeric(_r.get("monto_cop"), errors="coerce")
+        _u = pd.to_numeric(_r.get("monto_usd"), errors="coerce")
+        _c = float(_c) if pd.notna(_c) else 0.0
+        _u = float(_u) if pd.notna(_u) else 0.0
+        if _f is None and _c == 0 and _u == 0:
+            continue
+        if _f is None:
+            errores_pagos.append(f"el pago de la fila {_i + 1} no tiene forma de pago")
+        elif _c <= 0:
+            errores_pagos.append(f"el pago de la fila {_i + 1} ({_f}) no tiene valor en COP")
+        else:
+            pagos.append({"forma_pago": _f, "monto_cop": round(_c, 2),
+                          "monto_usd": round(_u, 2) if _u > 0 else None})
+    monto_counter = round(sum(p["monto_cop"] for p in pagos), 2)
+    _usd_vals = [p["monto_usd"] for p in pagos if p["monto_usd"]]
+    monto_counter_usd = round(sum(_usd_vals), 2) if _usd_vals else None
     monto_total = round(monto_counter + monto_prepagado, 2)
     iva_factor = 1 + IVA_PORCENTAJE / 100.0
     monto_base = round(monto_total / iva_factor, 2)
     iva = round(monto_total - monto_base, 2)
     prepaid = monto_prepagado > 0
 
-    if monto_total <= 0:
-        st.error("El monto total (counter + prepagado) debe ser mayor a 0.")
+    if errores_pagos:
+        st.error("Revisa los pagos: " + "; ".join(errores_pagos) + ".")
+    elif monto_total <= 0:
+        st.error("El monto total (pagos en counter + prepagado) debe ser mayor a 0.")
     elif not rntl_mvnr.strip().isdigit():
         st.error("El numero de contrato debe ser solo digitos.")
     elif monto_prepagado > 0 and monto_prepagado_usd <= 0:
@@ -396,6 +495,7 @@ if submitted:
                 "monto_prepagado": monto_prepagado,
                 "monto_prepagado_usd": monto_prepagado_usd if monto_prepagado_usd > 0 else None,
                 "monto_counter": monto_counter,
+                "monto_counter_usd": monto_counter_usd,
                 "prepaid": prepaid,
                 "observaciones": _clean_optional_text(observaciones),
                 "capturado_por": username,
@@ -414,13 +514,15 @@ if submitted:
                             monto_prepagado = :monto_prepagado,
                             monto_prepagado_usd = :monto_prepagado_usd,
                             monto_counter = :monto_counter,
+                            monto_counter_usd = :monto_counter_usd,
                             prepaid = :prepaid, observaciones = :observaciones,
                             capturado_por = :capturado_por
                         WHERE invoice_id = :invoice_id
                     """, params)
                     replace_invoice_approvals(edit_id, aprobaciones)
+                    replace_invoice_payments(edit_id, pagos)
                     st.success(f"Factura #{edit_id} actualizada "
-                               f"({len(aprobaciones)} aprobacion(es)).")
+                               f"({len(pagos)} pago(s), {len(aprobaciones)} aprobacion(es)).")
                     st.session_state["_editing_id"] = None
                     st.session_state["_editing_data"] = {}
                 else:
@@ -429,19 +531,20 @@ if submitted:
                           (rntl_mvnr, sede_codigo, sede_nombre, fecha_emision, moneda,
                            numero_factura, monto_base, iva, monto_total,
                            monto_prepagado, monto_prepagado_usd, monto_counter,
-                           prepaid, observaciones, capturado_por)
+                           monto_counter_usd, prepaid, observaciones, capturado_por)
                         VALUES
                           (:rntl_mvnr, :sede_codigo, :sede_nombre, :fecha_emision, :moneda,
                            :numero_factura, :monto_base, :iva, :monto_total,
                            :monto_prepagado, :monto_prepagado_usd, :monto_counter,
-                           :prepaid, :observaciones, :capturado_por)
+                           :monto_counter_usd, :prepaid, :observaciones, :capturado_por)
                         RETURNING invoice_id
                     """, params)
                     replace_invoice_approvals(new_id, aprobaciones)
+                    replace_invoice_payments(new_id, pagos)
                     tag = "prepagada" if prepaid else "no prepagada"
                     st.success(f"Factura guardada — {sede_nombre} — contrato {rntl_mvnr} — "
                                f"{fmt_money(monto_total, 'COP')} "
-                               f"({tag}, {len(aprobaciones)} aprobacion(es)).")
+                               f"({tag}, {len(pagos)} pago(s), {len(aprobaciones)} aprobacion(es)).")
                     # Limpia el prefill del recordatorio para que el campo no
                     # reaparezca con el contrato ya facturado en el proximo render.
                     st.session_state.pop("_prefill_contrato", None)

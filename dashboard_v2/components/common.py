@@ -206,6 +206,32 @@ def replace_invoice_approvals(invoice_id: int, aprobaciones: list) -> None:
             )
 
 
+FORMAS_PAGO = ["Efectivo", "Voucher", "Cobro no presencial", "Transferencia"]
+
+
+def replace_invoice_payments(invoice_id: int, pagos: list) -> None:
+    """Reemplaza (delete + insert) los pagos de counter de una factura en una sola
+    transaccion. `pagos` = lista de dicts {forma_pago, monto_cop, monto_usd}.
+    El total de counter de la factura (invoices.monto_counter) = SUM(monto_cop)."""
+    engine = get_engine()
+    with engine.begin() as conn:
+        conn.execute(text("SET LOCAL search_path TO operational, public"))
+        conn.execute(
+            text("DELETE FROM operational.invoice_payments WHERE invoice_id = :id"),
+            {"id": int(invoice_id)},
+        )
+        rows = [{"id": int(invoice_id), "f": p["forma_pago"],
+                 "c": float(p["monto_cop"]),
+                 "u": (float(p["monto_usd"]) if p.get("monto_usd") else None)}
+                for p in pagos]
+        if rows:
+            conn.execute(
+                text("INSERT INTO operational.invoice_payments "
+                     "(invoice_id, forma_pago, monto_cop, monto_usd) VALUES (:id, :f, :c, :u)"),
+                rows,
+            )
+
+
 def inject_styles():
     css = (ASSETS_DIR / "styles.css").read_text(encoding="utf-8")
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
