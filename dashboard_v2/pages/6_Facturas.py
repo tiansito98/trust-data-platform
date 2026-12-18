@@ -32,7 +32,7 @@ if not hasattr(_common, "replace_invoice_payments"):   # Streamlit Cloud con com
 from components.common import (
     inject_styles, render_header, section, load_query, execute_write,
     execute_write_returning, replace_invoice_approvals, replace_invoice_payments,
-    FORMAS_PAGO, fmt_money, xlsx_download_button, get_trm_hoy,
+    FORMAS_PAGO, fmt_money, xlsx_download_button,
 )
 
 
@@ -120,10 +120,10 @@ _ensure_revisada_columns()
 
 
 # Pagos de counter (2026-12-18): una factura acumula VARIOS pagos (uno por fila,
-# como los numeros de aprobacion), cada uno con su forma de pago, valor en COP y
-# valor en USD (opcional). invoices.monto_counter = SUM(monto_cop) y
-# invoices.monto_counter_usd = SUM(monto_usd): el historial, la validacion y la
-# regla de finalizar siguen leyendo el total. Las facturas anteriores se migraron
+# como los numeros de aprobacion), cada uno con su forma de pago y valor en COP
+# (SOLO pesos, pedido de contabilidad; monto_usd / monto_counter_usd quedan en NULL).
+# invoices.monto_counter = SUM(monto_cop): el historial, la validacion y la regla de
+# finalizar siguen leyendo el total. Las facturas anteriores se migraron
 # con un pago "sin forma de pago" por su monto_counter.
 @st.cache_resource
 def _ensure_pagos_table():
@@ -322,19 +322,16 @@ with st.form(_form_key, clear_on_submit=False):
     st.markdown("**Pagos en counter** &nbsp; "
                 "<span style='color:#888;font-size:0.85rem;'>(uno por fila — el contrato "
                 "puede tener varios pagos; el total es la suma)</span>", unsafe_allow_html=True)
-    st.caption("Agrega UN pago por fila con el boton '+' de la tabla: forma de pago, valor en "
-               "pesos (con IVA) y, si aplica, el valor en dolares. Decimales con PUNTO "
-               "(77.05), no con coma.")
+    st.caption("Agrega UN pago por fila con el boton '+' de la tabla: forma de pago y valor en "
+               "pesos (con IVA). Los pagos en counter van SOLO en pesos (contabilidad).")
     if not _existing_pagos.empty:
         _pagos_in = pd.DataFrame({
             "forma_pago": _existing_pagos["forma_pago"].astype(object),
             "monto_cop": pd.to_numeric(_existing_pagos["monto_cop"], errors="coerce"),
-            "monto_usd": pd.to_numeric(_existing_pagos["monto_usd"], errors="coerce"),
         })
     else:
         _pagos_in = pd.DataFrame({"forma_pago": pd.Series([None], dtype=object),
-                                  "monto_cop": pd.Series([None], dtype=float),
-                                  "monto_usd": pd.Series([None], dtype=float)})
+                                  "monto_cop": pd.Series([None], dtype=float)})
     _pagos_key = (f"pagos_editor_{st.session_state['_editing_id'] or 'new'}_"
                   f"{st.session_state['_form_nonce']}")
     pagos_edited = st.data_editor(
@@ -353,40 +350,42 @@ with st.form(_form_key, clear_on_submit=False):
             "monto_cop": st.column_config.NumberColumn(
                 "Valor (COP, con IVA)", min_value=0.0, step=0.01, format="%.2f",
                 help="Lo cobrado en este pago, en pesos colombianos, con IVA."),
-            "monto_usd": st.column_config.NumberColumn(
-                "Valor (USD)", min_value=0.0, step=0.01, format="%.2f",
-                help="El mismo pago en dolares, si aplica (opcional). Decimales con PUNTO: "
-                     "77.05 (con coma, 77,05 se lee como 7.705)."),
         },
         key=_pagos_key,
     )
 
-    c7, c8 = st.columns(2)
-    monto_prepagado = c7.number_input(
-        "Monto prepagado (COP, con IVA)",
-        min_value=0.0, step=1000.0, format="%.2f",
-        value=float(editing_data.get("monto_prepagado", 0) or 0),
-        help="Cuanto del total ya estaba pre-pagado por Sixt o un tercero. Deje 0 si el cliente paga todo en counter.",
-    )
-    monto_prepagado_usd = c8.number_input(
+    # Prepagado SOLO en USD (2026-12-18, pedido de contabilidad): el valor real del
+    # prepago (el que muestra COBRA). El equivalente en COP lo calcula el sistema al
+    # guardar con la TRM Banrep del dia de ENTREGA del contrato (la misma que usa la
+    # validacion contra silver) o, si el contrato aun no llega, la de la fecha de emision.
+    monto_prepagado_usd = st.number_input(
         "Monto prepagado (USD)",
         min_value=0.0, step=1.0, format="%.2f",
         value=float(editing_data.get("monto_prepagado_usd", 0) or 0),
-        help="Valor REAL prepagado en DOLARES (el que muestra COBRA). "
-             "OBLIGATORIO si el prepagado en COP es mayor a 0. Dejar 0 si no hay prepago.",
+        help="Valor REAL prepagado en DOLARES (el que muestra COBRA). Dejar 0 si no hay "
+             "prepago. El sistema lo pasa a pesos con la TRM Banrep del dia de entrega.",
     )
+    _prep_cop_viejo = float(editing_data.get("monto_prepagado", 0) or 0) if editing else 0.0
+    _prep_usd_viejo = float(editing_data.get("monto_prepagado_usd", 0) or 0) if editing else 0.0
+    if _prep_cop_viejo > 0 and _prep_usd_viejo <= 0:
+        st.caption(f"Esta factura tiene un prepagado anterior registrado solo en pesos "
+                   f"({fmt_money(_prep_cop_viejo, 'COP')}). Si dejas el USD en 0 se conserva; "
+                   f"si escribes el USD, se recalcula en pesos.")
 
     _cop_prev = pd.to_numeric(pagos_edited.get("monto_cop"), errors="coerce").fillna(0)
-    monto_total_preview = float(_cop_prev.sum()) + monto_prepagado
-    if monto_total_preview > 0:
+    monto_total_preview = float(_cop_prev.sum())
+    if monto_total_preview > 0 or monto_prepagado_usd > 0:
         st.markdown(
             f"<div style='background:#fff3e0;padding:8px 14px;border-radius:4px;"
             f"border-left:3px solid #ff6900;margin:4px 0 12px 0;color:#333;"
             f"font-size:0.95rem;'>"
-            f"<strong>Monto total (con IVA):</strong> "
-            f"{fmt_money(monto_total_preview, 'COP')} "
-            f"<span style='color:#888;font-size:0.85rem;'>"
-            f"(pagos en counter + prepagado; se actualiza al guardar)</span></div>",
+            f"<strong>Pagos en counter (con IVA):</strong> "
+            f"{fmt_money(monto_total_preview, 'COP')}"
+            + (f" &nbsp;+&nbsp; <strong>prepagado:</strong> "
+               f"{fmt_money(monto_prepagado_usd, 'USD')}" if monto_prepagado_usd > 0 else "")
+            + f" <span style='color:#888;font-size:0.85rem;'>"
+            f"(se actualiza al guardar; el prepagado se pasa a pesos con la TRM "
+            f"del dia de entrega)</span></div>",
             unsafe_allow_html=True,
         )
 
@@ -408,18 +407,12 @@ if submitted:
     # Pagos del editor: filas vacias se ignoran; una fila con valor necesita forma
     # de pago y una forma de pago necesita valor.
     pagos, errores_pagos = [], []
-    try:
-        _trm_ref = float(get_trm_hoy()[1] or 0)
-    except Exception:
-        _trm_ref = 0.0
     for _i, _r in pagos_edited.reset_index(drop=True).iterrows():
         _f = _r.get("forma_pago")
         _f = None if (_f is None or (isinstance(_f, float) and pd.isna(_f)) or str(_f).strip() == "") else str(_f)
         _c = pd.to_numeric(_r.get("monto_cop"), errors="coerce")
-        _u = pd.to_numeric(_r.get("monto_usd"), errors="coerce")
         _c = float(_c) if pd.notna(_c) else 0.0
-        _u = float(_u) if pd.notna(_u) else 0.0
-        if _f is None and _c == 0 and _u == 0:
+        if _f is None and _c == 0:
             continue
         if _f is None:
             errores_pagos.append(f"el pago de la fila {_i + 1} no tiene forma de pago")
@@ -428,19 +421,30 @@ if submitted:
                                  f"(solo {', '.join(FORMAS_PAGO)})")
         elif _c <= 0:
             errores_pagos.append(f"el pago de la fila {_i + 1} ({_f}) no tiene valor en COP")
-        elif _u > 0 and _trm_ref and not (0.5 <= (_c / _u) / _trm_ref <= 2.0):
-            # La tabla lee la coma como separador de miles: "77,05" llega como 7705.
-            # Si COP / USD no se parece a la TRM, casi seguro es eso.
-            errores_pagos.append(
-                f"en la fila {_i + 1} el valor en USD ({_u:,.2f}) no cuadra con el de COP "
-                f"({_c:,.0f}) a la TRM de hoy ({_trm_ref:,.0f}); escribe los decimales con "
-                f"PUNTO (77.05), no con coma")
         else:
-            pagos.append({"forma_pago": _f, "monto_cop": round(_c, 2),
-                          "monto_usd": round(_u, 2) if _u > 0 else None})
+            pagos.append({"forma_pago": _f, "monto_cop": round(_c, 2), "monto_usd": None})
     monto_counter = round(sum(p["monto_cop"] for p in pagos), 2)
-    _usd_vals = [p["monto_usd"] for p in pagos if p["monto_usd"]]
-    monto_counter_usd = round(sum(_usd_vals), 2) if _usd_vals else None
+    monto_counter_usd = None   # los pagos en counter van solo en pesos
+    # Prepagado en COP = USD x TRM Banrep del dia de entrega (o de la fecha de emision
+    # si el contrato todavia no esta en el sistema). Un prepagado viejo registrado solo
+    # en pesos se conserva si no se escribe el USD.
+    trm_prepago, trm_fecha = None, None
+    if monto_prepagado_usd > 0:
+        _ref = load_query("""
+            SELECT t.fecha, t.trm_cop_per_usd FROM silver.dim_trm_diaria t
+            WHERE t.fecha <= COALESCE(
+                (SELECT r.fecha_handover_real::date FROM silver.vw_rentals_resumen r
+                 WHERE r.numero_contrato = :c LIMIT 1), CAST(:f AS date))
+            ORDER BY t.fecha DESC LIMIT 1
+        """, {"c": int(rntl_mvnr.strip()) if rntl_mvnr.strip().isdigit() else -1,
+              "f": fecha_emision})
+        if not _ref.empty:
+            trm_fecha, trm_prepago = _ref.iloc[0]["fecha"], float(_ref.iloc[0]["trm_cop_per_usd"])
+        monto_prepagado = round(monto_prepagado_usd * trm_prepago, 0) if trm_prepago else 0.0
+    elif _prep_cop_viejo > 0 and _prep_usd_viejo <= 0:
+        monto_prepagado = _prep_cop_viejo
+    else:
+        monto_prepagado = 0.0
     monto_total = round(monto_counter + monto_prepagado, 2)
     iva_factor = 1 + IVA_PORCENTAJE / 100.0
     monto_base = round(monto_total / iva_factor, 2)
@@ -449,13 +453,13 @@ if submitted:
 
     if errores_pagos:
         st.error("Revisa los pagos: " + "; ".join(errores_pagos) + ".")
-    elif monto_total <= 0:
+    elif monto_total <= 0 and not (monto_prepagado_usd > 0 and not trm_prepago):
         st.error("El monto total (pagos en counter + prepagado) debe ser mayor a 0.")
     elif not rntl_mvnr.strip().isdigit():
         st.error("El numero de contrato debe ser solo digitos.")
-    elif monto_prepagado > 0 and monto_prepagado_usd <= 0:
-        st.error("Escribe el monto prepagado en USD en la casilla de 'Monto prepagado (USD)'. "
-                 "Si hay prepagado en COP, el valor en USD es obligatorio (el que muestra COBRA).")
+    elif monto_prepagado_usd > 0 and not trm_prepago:
+        st.error("No encontre la TRM Banrep para convertir el prepagado a pesos. "
+                 "Intenta de nuevo en unos minutos o avisa al administrador.")
     else:
         contrato_int = int(rntl_mvnr.strip())
 
@@ -570,6 +574,10 @@ if submitted:
                     replace_invoice_approvals(new_id, aprobaciones)
                     replace_invoice_payments(new_id, pagos)
                     tag = "prepagada" if prepaid else "no prepagada"
+                    if trm_prepago:
+                        st.info(f"Prepagado {fmt_money(monto_prepagado_usd, 'USD')} = "
+                                f"{fmt_money(monto_prepagado, 'COP')} a TRM Banrep "
+                                f"{fmt_money(trm_prepago, 'COP')} del {trm_fecha}.")
                     st.success(f"Factura guardada — {sede_nombre} — contrato {rntl_mvnr} — "
                                f"{fmt_money(monto_total, 'COP')} "
                                f"({tag}, {len(pagos)} pago(s), {len(aprobaciones)} aprobacion(es)).")
