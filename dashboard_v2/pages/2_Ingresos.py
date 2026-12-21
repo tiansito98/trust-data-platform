@@ -118,7 +118,7 @@ else:
         )
         .sort_values("tarifa", ascending=False)
     )
-    denom = (df_sede["tarifa"] + df_sede["adicionales"]).replace(0, pd.NA)
+    denom = (df_sede["tarifa"] + df_sede["adicionales"]).replace(0, float("nan"))
     df_sede["pct_adic"] = (df_sede["adicionales"] / denom * 100).fillna(0).round(1)
     df_sede["rpd"] = ((df_sede["tarifa"] + df_sede["adicionales"]) / df_sede["rentals"]).round(0)
 

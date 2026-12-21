@@ -171,8 +171,8 @@ section("Por ciudad")
 
 def _por_ciudad(df: pd.DataFrame) -> pd.DataFrame:
     d = df.copy()
-    d["util"] = (100.0 * d["rented_days"] / d["fleet_days"].replace(0, pd.NA)).astype(float)
-    d["rpd"] = (d["revenue"] / d["rented_days"].replace(0, pd.NA)).astype(float)
+    d["util"] = (100.0 * d["rented_days"] / d["fleet_days"].replace(0, float("nan"))).astype(float)
+    d["rpd"] = (d["revenue"] / d["rented_days"].replace(0, float("nan"))).astype(float)
     d["flota_prom"] = d["fleet_days"] / n_dias          # suma bien; maneja traspasos
     return d
 

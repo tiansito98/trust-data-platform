@@ -97,9 +97,9 @@ gcat = (df_cat.groupby("categoria", as_index=False)
         .agg(fleet_days=("fleet_days", "sum"), rented_days=("rented_days", "sum"),
              revenue=("revenue", "sum")))
 gcat["flota_prom"] = gcat["fleet_days"] / _n_dias
-gcat["ocupacion"] = gcat["rented_days"] / gcat["fleet_days"].replace(0, pd.NA)
-gcat["ticket"] = gcat["revenue"] / gcat["rented_days"].replace(0, pd.NA)
-gcat["revpau"] = gcat["revenue"] / gcat["fleet_days"].replace(0, pd.NA)
+gcat["ocupacion"] = gcat["rented_days"] / gcat["fleet_days"].replace(0, float("nan"))
+gcat["ticket"] = gcat["revenue"] / gcat["rented_days"].replace(0, float("nan"))
+gcat["revpau"] = gcat["revenue"] / gcat["fleet_days"].replace(0, float("nan"))
 gcat["incluye"] = gcat["categoria"].map(_orig).fillna("")
 gcat = gcat.sort_values("revenue", ascending=False)
 

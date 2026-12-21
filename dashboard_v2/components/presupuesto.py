@@ -392,12 +392,12 @@ def base_inputs(win_start: str, win_end: str, target_iso: str, suf: str, as_of_i
 
     cat = m.groupby("acriss").agg(rented=("rented", "sum"), fleet_days=("fleet_days", "sum"),
                                   t_val=("t_val", "sum")).reset_index()
-    cat["occ_c"] = cat["rented"] / cat["fleet_days"].replace(0, pd.NA)
-    cat["rpd_c"] = cat["t_val"] / cat["rented"].replace(0, pd.NA)
+    cat["occ_c"] = cat["rented"] / cat["fleet_days"].replace(0, float("nan"))
+    cat["rpd_c"] = cat["t_val"] / cat["rented"].replace(0, float("nan"))
     mg = m.groupby(["g", "acriss"], as_index=False).agg(
         rented=("rented", "sum"), fleet_days=("fleet_days", "sum"), t_val=("t_val", "sum"))
-    mg["occ"] = mg["rented"] / mg["fleet_days"].replace(0, pd.NA)
-    mg["rpd"] = mg["t_val"] / mg["rented"].replace(0, pd.NA)
+    mg["occ"] = mg["rented"] / mg["fleet_days"].replace(0, float("nan"))
+    mg["rpd"] = mg["t_val"] / mg["rented"].replace(0, float("nan"))
     rates = {
         "cell": mg.set_index(["g", "acriss"])[["rented", "occ", "rpd"]].to_dict("index"),
         "cat": cat.set_index("acriss")[["occ_c", "rpd_c"]].to_dict("index"),
@@ -503,7 +503,7 @@ def wocc(df: pd.DataFrame, by: str) -> pd.Series:
     """Ocupacion base ponderada por flota, agrupada por `by`."""
     num = (df["n"] * df["occ_base"]).groupby(df[by]).sum()
     den = df.groupby(by)["n"].sum()
-    return (num / den.replace(0, pd.NA)).fillna(0.0)
+    return (num / den.replace(0, float("nan"))).fillna(0.0)
 
 
 def scenario_occ(base_df_all, rates, factor, saved_sede, saved_cat, saved_cell):

@@ -489,7 +489,7 @@ if c2.button("Volver a lo pre-calculado"):
 _pl = plates_all[plates_all["g"].isin(sedes_present)].copy()
 _pl["_o"] = _pl["g"].map({s: i for i, s in enumerate(SEDE_ORDER)})
 _pl = _pl.sort_values(["_o", "acriss", "acriss_sixt", "placa"])
-_pl["occ_win"] = _pl["dias_rentados"] / _pl["dias_flota"].replace(0, pd.NA)
+_pl["occ_win"] = _pl["dias_rentados"] / _pl["dias_flota"].replace(0, float("nan"))
 section("Placas en el cálculo")
 st.caption(
     f"Las **{len(_pl)} placas** con las que se calcula la flota del presupuesto "
@@ -784,7 +784,7 @@ else:
             else f"{_cur_tot / tot_rev * 100:.1f}% del presupuesto" if tot_rev else "")
     comp = bs.reset_index()[["sede", "rev"]].rename(columns={"rev": "presup"})
     comp["real_prev"] = comp["sede"].map(prev_rev.to_dict()).fillna(0.0)
-    comp["delta"] = comp["presup"] / comp["real_prev"].replace(0, pd.NA) - 1
+    comp["delta"] = comp["presup"] / comp["real_prev"].replace(0, float("nan")) - 1
     comp = comp.set_index("sede").reindex(sedes_present).reset_index()
     tbl = {
         "Sede": [SEDE_NICE[s] for s in comp["sede"]],
