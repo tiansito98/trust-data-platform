@@ -21,6 +21,10 @@ sqlalchemy>=2.0.0,<2.1
 # que rompio Analitica (TypeError en astype(float) tras dividir por pd.NA). pandas 3
 # cambia defaults (copy-on-write, dtype str); 2.3.x ya trae wheels para Python 3.14.
 pandas>=2.2,<3
+# pandas lo pide para Styler (df.style) y no lo declara como dependencia dura: en un
+# PC con jinja2 3.0.3 ya instalado, 7_Disponibilidad_Flota fallo con "The '.style'
+# accessor requires jinja2" (2026-12-24). pandas 2.3 exige >=3.1.2.
+jinja2>=3.1.2
 plotly>=5.18.0
 bcrypt>=4.0.0
 pyyaml>=6.0

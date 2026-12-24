@@ -35,6 +35,8 @@ Both Streamlit secrets and `.env` should use port `6543` for the dashboard, `543
 
 ## How to run
 
+Desarrollo en 2 PCs: git pull al empezar, commit + push al terminar; el repo va fuera de OneDrive.
+
 ```powershell
 # Full pipeline: bronze incremental + TRM + silver rebuild (~16 min total)
 python scripts/run_pipeline.py
